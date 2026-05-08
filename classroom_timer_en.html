@@ -1,0 +1,167 @@
+
+<style>
+  .timer-wrap { display: flex; flex-direction: column; align-items: center; padding: 2rem 1rem; gap: 1.5rem; }
+  .timer-display { font-size: 80px; font-weight: 500; letter-spacing: 4px; color: var(--color-text-primary); font-variant-numeric: tabular-nums; line-height: 1; transition: color 0.3s; }
+  .timer-display.warning { color: #BA7517; }
+  .timer-display.danger { color: #E24B4A; }
+  .progress-bar-bg { width: 320px; height: 8px; background: var(--color-background-secondary); border-radius: 99px; overflow: hidden; border: 0.5px solid var(--color-border-tertiary); }
+  .progress-bar-fill { height: 100%; background: #1D9E75; border-radius: 99px; transition: width 0.9s linear, background 0.3s; }
+  .controls { display: flex; gap: 10px; }
+  .btn { padding: 8px 20px; border-radius: var(--border-radius-md); border: 0.5px solid var(--color-border-secondary); background: transparent; color: var(--color-text-primary); font-size: 14px; cursor: pointer; transition: background 0.15s; }
+  .btn:hover { background: var(--color-background-secondary); }
+  .btn.primary { background: var(--color-background-info); color: var(--color-text-info); border-color: transparent; }
+  .btn.primary:hover { opacity: 0.85; }
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; align-items: center; }
+  .preset-btn { padding: 5px 14px; border-radius: 99px; border: 0.5px solid var(--color-border-tertiary); background: transparent; color: var(--color-text-secondary); font-size: 13px; cursor: pointer; transition: all 0.15s; }
+  .preset-btn:hover { background: var(--color-background-secondary); color: var(--color-text-primary); }
+  .custom-row { display: flex; align-items: center; gap: 8px; }
+  .custom-row input { width: 52px; padding: 5px 8px; border-radius: var(--border-radius-md); border: 0.5px solid var(--color-border-secondary); background: var(--color-background-primary); color: var(--color-text-primary); font-size: 14px; text-align: center; }
+  .label { font-size: 12px; color: var(--color-text-secondary); }
+  .sound-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--color-text-secondary); }
+  .sound-row input { accent-color: #1D9E75; }
+</style>
+
+<div class="timer-wrap">
+  <div class="timer-display" id="display">05:00</div>
+
+  <div class="progress-bar-bg">
+    <div class="progress-bar-fill" id="bar" style="width:100%"></div>
+  </div>
+
+  <div class="controls">
+    <button class="btn primary" id="startBtn" onclick="toggleTimer()">&#9654; Start</button>
+    <button class="btn" onclick="resetTimer()">&#8635; Reset</button>
+  </div>
+
+  <div class="presets">
+    <span class="label">Quick set:</span>
+    <button class="preset-btn" onclick="setTime(1)">1 min</button>
+    <button class="preset-btn" onclick="setTime(2)">2 min</button>
+    <button class="preset-btn" onclick="setTime(3)">3 min</button>
+    <button class="preset-btn" onclick="setTime(5)">5 min</button>
+    <button class="preset-btn" onclick="setTime(10)">10 min</button>
+  </div>
+
+  <div class="custom-row">
+    <span class="label">Custom:</span>
+    <input type="number" id="minInput" min="0" max="99" value="5" />
+    <span class="label">min</span>
+    <input type="number" id="secInput" min="0" max="59" value="0" />
+    <span class="label">sec</span>
+    <button class="btn" onclick="applyCustom()">OK</button>
+  </div>
+
+  <div class="sound-row">
+    <input type="checkbox" id="soundCheck" checked />
+    <label for="soundCheck">Sound alert at the end</label>
+  </div>
+</div>
+
+<script>
+let totalSeconds = 300;
+let remaining = 300;
+let running = false;
+let interval = null;
+let audioCtx = null;
+
+function getAudioCtx() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return audioCtx;
+}
+
+function playBeep() {
+  if (!document.getElementById('soundCheck').checked) return;
+  try {
+    const ctx = getAudioCtx();
+    [0, 0.3, 0.6].forEach(t => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.frequency.value = 880;
+      gain.gain.setValueAtTime(0.4, ctx.currentTime + t);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t + 0.25);
+      osc.start(ctx.currentTime + t);
+      osc.stop(ctx.currentTime + t + 0.3);
+    });
+  } catch(e) {}
+}
+
+function format(s) {
+  const m = Math.floor(s / 60);
+  const sec = s % 60;
+  return String(m).padStart(2,'0') + ':' + String(sec).padStart(2,'0');
+}
+
+function updateDisplay() {
+  const d = document.getElementById('display');
+  d.textContent = format(remaining);
+  const pct = totalSeconds > 0 ? (remaining / totalSeconds) * 100 : 0;
+  const bar = document.getElementById('bar');
+  bar.style.width = pct + '%';
+  const ratio = totalSeconds > 0 ? remaining / totalSeconds : 1;
+  if (ratio <= 0.1) {
+    d.className = 'timer-display danger';
+    bar.style.background = '#E24B4A';
+  } else if (ratio <= 0.25) {
+    d.className = 'timer-display warning';
+    bar.style.background = '#BA7517';
+  } else {
+    d.className = 'timer-display';
+    bar.style.background = '#1D9E75';
+  }
+}
+
+function toggleTimer() {
+  if (running) {
+    clearInterval(interval);
+    running = false;
+    document.getElementById('startBtn').innerHTML = '&#9654; Continue';
+  } else {
+    if (remaining <= 0) { resetTimer(); return; }
+    running = true;
+    document.getElementById('startBtn').innerHTML = '&#9646;&#9646; Pause';
+    interval = setInterval(() => {
+      remaining--;
+      updateDisplay();
+      if (remaining <= 0) {
+        clearInterval(interval);
+        running = false;
+        document.getElementById('startBtn').innerHTML = '&#9654; Start';
+        playBeep();
+      }
+    }, 1000);
+  }
+}
+
+function resetTimer() {
+  clearInterval(interval);
+  running = false;
+  remaining = totalSeconds;
+  document.getElementById('startBtn').innerHTML = '&#9654; Start';
+  updateDisplay();
+}
+
+function setTime(mins) {
+  clearInterval(interval);
+  running = false;
+  totalSeconds = mins * 60;
+  remaining = totalSeconds;
+  document.getElementById('minInput').value = mins;
+  document.getElementById('secInput').value = 0;
+  document.getElementById('startBtn').innerHTML = '&#9654; Start';
+  updateDisplay();
+}
+
+function applyCustom() {
+  const m = parseInt(document.getElementById('minInput').value) || 0;
+  const s = parseInt(document.getElementById('secInput').value) || 0;
+  clearInterval(interval);
+  running = false;
+  totalSeconds = m * 60 + s;
+  remaining = totalSeconds;
+  document.getElementById('startBtn').innerHTML = '&#9654; Start';
+  updateDisplay();
+}
+
+updateDisplay();
+</script>
